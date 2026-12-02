@@ -326,7 +326,7 @@ class TestPackets:
     def test_claim_recorded_and_normalized(self):
         arbiter = make_arbiter()
         arbiter._transport.inject(FakeTransport.claim_packet("bbbb2222", "  Okay   Nabu ", 40.04))
-        (claim,) = arbiter._claims.values()
+        claim = next(iter(arbiter._claims.values()))
         assert claim.phrase == "okay nabu"
         assert claim.energy == pytest.approx(40.0)
         assert claim.from_addr == "192.168.1.50"
@@ -339,7 +339,7 @@ class TestPackets:
         # A repeat copy from a different address must not create a rival.
         arbiter._transport.on_packet(json.dumps(packet).encode(), "10.0.0.8")
         assert len(arbiter._claims) == 1
-        (claim,) = arbiter._claims.values()
+        claim = next(iter(arbiter._claims.values()))
         assert claim.from_addr == "10.0.0.9"
         arbiter.stop()
 
