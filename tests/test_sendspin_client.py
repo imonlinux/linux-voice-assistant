@@ -8,6 +8,7 @@ import pytest
 pytest.importorskip("aiosendspin", reason="sendspin extra not installed")
 
 import asyncio
+import platform
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -28,7 +29,7 @@ def make_config(**kwargs) -> SendspinConfig:
     return SendspinConfig(**kwargs)
 
 
-def make_client(tmp_path: Path, sendspin: SendspinConfig, event_bus: EventBus) -> LVASendspinClient:
+def make_client(tmp_path: Path, sendspin: SendspinConfig, event_bus: EventBus, **kwargs) -> LVASendspinClient:
     return LVASendspinClient(
         loop=asyncio.new_event_loop(),
         event_bus=event_bus,
@@ -36,6 +37,7 @@ def make_client(tmp_path: Path, sendspin: SendspinConfig, event_bus: EventBus) -
         identity_path=tmp_path / "identity.json",
         pairing_path=tmp_path / "pairing.json",
         client_name="Test Player",
+        **kwargs,
     )
 
 
@@ -537,3 +539,40 @@ def test_speak_pin_rate_clamped_and_configurable(tmp_path: Path) -> None:
     assert client._pairing_voice_speed == 200
     client = make_speaker_client(tmp_path, voice_speed=140)
     assert client._pairing_voice_speed == 140
+
+
+def test_device_info_identity_advertised(tmp_path: Path) -> None:
+    """client/hello device_info carries project identity, OS, version and the persisted MAC."""
+    with patch("linux_voice_assistant.sendspin.client._os_pretty_name", return_value="Debian GNU/Linux 13 (trixie)"):
+        client = make_client(tmp_path, make_config(), EventBus(), mac_address="AA:BB:CC:DD:EE:FF", software_version="2.4.0")
+    info = client._device_info
+    assert info.manufacturer == "Linux Voice Assistant"
+    assert info.product_name == "Debian GNU/Linux 13 (trixie)"
+    assert info.software_version == "2.4.0"
+    assert info.mac_address == "aa:bb:cc:dd:ee:ff"
+
+
+def test_device_info_normalizes_colonless_mac(tmp_path: Path) -> None:
+    """Persisted MACs from older preferences.json (no separators) must still validate server-side."""
+    client = make_client(tmp_path, make_config(), EventBus(), mac_address="AABBCCDDEEFF")
+    assert client._device_info.mac_address == "aa:bb:cc:dd:ee:ff"
+
+
+def test_device_info_omits_unavailable_fields(tmp_path: Path) -> None:
+    """Without MAC/version the fields stay None (omitted on the wire); manufacturer is always present."""
+    client = make_client(tmp_path, make_config(), EventBus())
+    assert client._device_info.mac_address is None
+    assert client._device_info.software_version is None
+    assert client._device_info.manufacturer == "Linux Voice Assistant"
+
+
+def test_os_pretty_name_reads_os_release(tmp_path: Path) -> None:
+    """PRETTY_NAME wins with quotes stripped; a missing file falls back to the platform name."""
+    from linux_voice_assistant.sendspin.client import _os_pretty_name
+
+    os_release = tmp_path / "os-release"
+    os_release.write_text('ID=debian\nPRETTY_NAME="Debian GNU/Linux 13 (trixie)"\n', encoding="utf-8")
+    assert _os_pretty_name(os_release) == "Debian GNU/Linux 13 (trixie)"
+
+    fallback = _os_pretty_name(tmp_path / "missing")
+    assert fallback == platform.system() or fallback is None

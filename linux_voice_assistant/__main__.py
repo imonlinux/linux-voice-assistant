@@ -262,6 +262,8 @@ def _start_sendspin(
             pairing_path=prefs_dir / "sendspin_pairing.json",
             client_name=config.app.name,
             initial_volume=int(getattr(state.preferences, "sendspin_volume", 100)),
+            mac_address=state.mac_address,
+            software_version=state.version,
         )
         state.sendspin_client = client  # type: ignore[attr-defined]
         SendspinPreferencesHandler(event_bus=state.event_bus, state=state)

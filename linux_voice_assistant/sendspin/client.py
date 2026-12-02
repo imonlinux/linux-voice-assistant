@@ -18,6 +18,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import logging
+import platform
 import shlex
 import shutil
 import subprocess
@@ -27,12 +28,14 @@ from typing import Any, Optional, Union
 
 from aiosendspin.client import SendspinClient as _AioSendspinClient
 from aiosendspin.client.models import AudioFormat, PairingSupport
+from aiosendspin.models import DeviceInfo
 from aiosendspin.models.player import ClientHelloPlayerSupport, SupportedAudioFormat
 from aiosendspin.models.types import AudioCodec, PlayerCommand, Roles
 from aiosendspin.noise.trust_store import FileClientPairingStore
 
 from ..config import SendspinConfig
 from ..event_bus import EventBus
+from ..util import format_mac
 from .audio_devices import AudioDevice, query_devices
 from .controller import SendspinDuckingHandler
 from .discovery import SENDSPIN_SERVER_SERVICE, discover_sendspin_servers
@@ -48,6 +51,24 @@ _RECONNECT_MIN_S = 1.0
 _RECONNECT_MAX_S = 60.0
 # mDNS browse window per connection attempt (pre-2.0 default).
 _MDNS_TIMEOUT_S = 2.5
+# Manufacturer reported to Music Assistant in client/hello device_info.
+_DEVICE_MANUFACTURER = "Linux Voice Assistant"
+
+
+def _os_pretty_name(path: Path = Path("/etc/os-release")) -> Optional[str]:
+    """Human-readable OS string for client/hello device_info.product_name.
+
+    Reads PRETTY_NAME from os-release (e.g. "Debian GNU/Linux 13 (trixie)");
+    falls back to the platform name when the file is missing. Inside Docker
+    this reports the image's base distribution, not the host's.
+    """
+    try:
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if line.startswith("PRETTY_NAME="):
+                return line.partition("=")[2].strip().strip('"') or None
+    except OSError:
+        pass
+    return platform.system() or None
 
 
 def _cfg_get(section: Any, key: str, default: Any) -> Any:
@@ -80,6 +101,8 @@ class LVASendspinClient:
         pairing_path: Path,
         client_name: str,
         initial_volume: int = 100,
+        mac_address: str = "",
+        software_version: str = "",
     ) -> None:
         self.loop = loop
         self.event_bus = event_bus
@@ -119,6 +142,17 @@ class LVASendspinClient:
         self._voice_engine = (_cfg_get(pairing_cfg, "voice_engine", "auto") or "auto").lower()
         self._identity_path = Path(identity_path)
         self._pairing_path = Path(pairing_path)
+
+        # Identity advertised in client/hello: MA renders manufacturer/model on
+        # the player's HA device page. product_name carries the OS string, and
+        # mac_address reuses the stable persisted identity MAC (preferences.json)
+        # so MA's player identifier survives MAC randomization like the HA one.
+        self._device_info = DeviceInfo(
+            product_name=_os_pretty_name(),
+            manufacturer=_DEVICE_MANUFACTURER,
+            software_version=software_version or None,
+            mac_address=format_mac(mac_address).lower() if mac_address else None,
+        )
 
         self._client: Optional[_AioSendspinClient] = None
         self._output: Optional[AudioPlayer] = None
@@ -211,6 +245,7 @@ class LVASendspinClient:
             client_name=self.client_name,
             roles=[Roles.PLAYER, Roles.CONTROLLER, Roles.METADATA],
             pairing_store=pairing_store,
+            device_info=self._device_info,
             pairing_support=PairingSupport(
                 gesture_prompt=self._on_pairing_gesture,
                 pin_display=self._on_pairing_pin,

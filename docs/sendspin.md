@@ -76,6 +76,18 @@ Volume and mute commands from Music Assistant are applied to the output
 stage and echoed back via `client/state`, so MA's slider always reflects the
 device.
 
+## Player identity in Music Assistant
+
+The `client/hello` message advertises device info, which MA renders on the
+player's device page (instead of "Unknown Manufacturer / Unknown Model"):
+
+| Field | Value |
+|---|---|
+| Manufacturer | `Linux Voice Assistant` |
+| Model | The OS from `/etc/os-release` `PRETTY_NAME` (e.g. `Debian GNU/Linux 13 (trixie)`). Inside Docker this is the image's base distribution, not the host. |
+| Software version | The LVA version |
+| MAC | The stable identity MAC persisted in `preferences.json` — the same value MQTT and mDNS use, so the MA player identifier survives NIC changes and MAC randomization |
+
 ## Voice coordination (ducking)
 
 While music plays, voice events from the assistant duck the music:
