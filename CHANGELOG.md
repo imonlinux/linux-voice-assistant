@@ -1,3 +1,31 @@
+<a id="v2.2.1"></a>
+# [v2.2.1 — Fix muted microphone on Home Assistant 2026.12](https://github.com/imonlinux/linux-voice-assistant/releases/tag/v2.2.1) - 2026-12-03
+
+Fixed voice commands failing after wake word detection on Home Assistant 2026.12.
+
+## What happened
+
+Home Assistant 2026.12 applies per-request audio settings to satellite microphone audio (home-assistant/core#190096). LVA did not send audio settings with its pipeline start request, so protobuf defaulted `volume_multiplier` to `0.0` and Home Assistant multiplied every audio sample by zero. The speech-to-text stream received pure silence, voice activity detection timed out (~14.5 s no-speech timer), and every turn failed with `stt-stream-failed`.
+
+This was unrelated to the sendspin device_info change in v2.2.0 — the two simply landed on the same day (v2.2.0 and HA 2026.12 both released Dec 2).
+
+## The fix
+
+LVA now sends explicit audio settings on every pipeline start: `noise_suppression_level=0`, `auto_gain=0`, `volume_multiplier=1.0`. LVA applies its own Mic Volume and (optional) WebRTC processing locally, so it asks Home Assistant not to reprocess the audio. Port of the upstream fix (OHF-Voice 71719fe, upstream [#656](https://github.com/imonlinux/linux-voice-assistant/issues/656)), adapted to the fork's code.
+
+**Device-confirmed** on a satellite running HA 2026.12: wake word → command → intent → response all working.
+
+## Changes
+
+- `satellite.py`: `_pipeline_start_request()` helper used by all four pipeline start paths
+- 7 new unit tests covering the helper and the start paths
+- Docs: `docs/audio_pipeline.md`, `docs/behavior.md`, `CLAUDE.md`
+
+**Full changelog**: https://github.com/imonlinux/linux-voice-assistant/compare/v2.2.0...v2.2.1
+
+[Changes][v2.2.1]
+
+
 <a id="v2.2.0"></a>
 # [v2.2.0 — Sendspin player identity in Music Assistant](https://github.com/imonlinux/linux-voice-assistant/releases/tag/v2.2.0) - 2026-12-02
 
@@ -192,6 +220,7 @@ sh ~/linux-voice-assistant/script/update_lva.sh
 [Changes][v1.1.0]
 
 
+[v2.2.1]: https://github.com/imonlinux/linux-voice-assistant/compare/v2.2.0...v2.2.1
 [v2.2.0]: https://github.com/imonlinux/linux-voice-assistant/compare/v2.1.0...v2.2.0
 [v2.1.0]: https://github.com/imonlinux/linux-voice-assistant/compare/v2.0.0...v2.1.0
 [v2.0.0]: https://github.com/imonlinux/linux-voice-assistant/compare/v1.1.0...v2.0.0
