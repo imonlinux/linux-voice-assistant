@@ -368,6 +368,8 @@ class TestContinueConversation:
 
         assert request.start
         assert request.wake_word_phrase == "Hey Jarvis"
+        # Without explicit audio settings Home Assistant multiplies the audio by 0.0
+        assert request.audio_settings.volume_multiplier == 1.0
 
     def test_follow_up_after_button_press_has_no_phrase(self, tmp_path):
         sat = make_satellite(tmp_path)
