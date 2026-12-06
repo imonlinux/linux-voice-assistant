@@ -10,7 +10,7 @@ import threading
 import time
 from dataclasses import fields as dataclass_fields
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, Dict, List, NoReturn, Optional, Union
 
 import numpy as np
 import soundcard as sc
@@ -25,7 +25,15 @@ from .button_controller import ButtonController
 from .config import Config, apply_config_defaults, load_config_from_json
 from .event_bus import EventBus, EventHandler, subscribe
 from .led_controller import LedController
-from .microphone import MicrophoneActivity, ReconnectingRecorder, watch_microphone
+from .microphone import (
+    MicrophoneActivity,
+    ReconnectingRecorder,
+    find_input_device,
+    input_device_lines,
+    select_default_microphone,
+    split_input_devices,
+    watch_microphone,
+)
 from .models import Preferences, ServerState, WakeWordType, initial_stop_word_threshold
 from .mpv_player import MpvMediaPlayer
 from .mqtt_controller import MqttController
@@ -456,12 +464,13 @@ async def main() -> None:
     )
     parser.add_argument(
         "--audio-input-device",
-        help="Name for the audio input device (see --list-input-devices)",
+        help="Name (or a part of it) of the audio input device, see --list-input-devices. Microphones are searched first, then monitor sources. "
+        "Without it, the default input of the audio server is used, or the first microphone if the default input is a monitor source",
     )
     parser.add_argument(
         "--list-input-devices",
         action="store_true",
-        help="List audio input devices and exit",
+        help="List audio input devices (microphones and monitor sources separately) and exit",
     )
     parser.add_argument(
         "--audio-input-block-size",
@@ -669,7 +678,7 @@ async def main() -> None:
     parser.add_argument(
         "--output-only",
         action="store_true",
-        help="Enable output only mode",
+        help="Enable output only mode. The microphone is optional: without one, LVA runs without recording (no wake word, no stop word)",
     )
 
     # ------------------------------------------------------------------
@@ -703,8 +712,8 @@ async def main() -> None:
     if args.list_input_devices:
         print("Audio Input devices:")
         print("=" * 13)
-        for idx, mic in enumerate(sc.all_microphones()):
-            print(f"[{idx}]", mic.name)
+        for line in input_device_lines(split_input_devices(sc.all_microphones(include_loopback=True))):
+            print(line)
         return
 
     if args.list_output_devices:
@@ -804,9 +813,11 @@ async def main() -> None:
         except ValueError:
             pass
 
-        mic = sc.get_microphone(args.audio_input_device)
+        mic = find_input_device(args.audio_input_device, sc.get_microphone, required=not args.output_only)
     else:
-        mic = sc.default_microphone()
+        mic = select_default_microphone(_default_input(), split_input_devices(sc.all_microphones(include_loopback=True)), required=not args.output_only)
+    if mic is None and not args.output_only:
+        _exit_with_input_devices()
 
     # Load available wake words
     wake_word_dirs = [Path(ww_dir) for ww_dir in args.wake_word_dir]
@@ -1069,14 +1080,17 @@ async def main() -> None:
     # ------------------------------------------------------------------
     # Audio processing thread
     # ------------------------------------------------------------------
-    microphone_activity = MicrophoneActivity()
-    process_audio_thread = threading.Thread(
-        target=process_audio,
-        args=(state, mic, args.audio_input_block_size, microphone_activity),
-        daemon=True,
-    )
-    process_audio_thread.start()
-    microphone_watchdog = loop.create_task(watch_microphone(microphone_activity, mic.name, _exit_without_microphone))
+    process_audio_thread: Optional[threading.Thread] = None
+    microphone_watchdog: Optional[asyncio.Task] = None
+    if mic is not None:
+        microphone_activity = MicrophoneActivity()
+        process_audio_thread = threading.Thread(
+            target=process_audio,
+            args=(state, mic, args.audio_input_block_size, microphone_activity),
+            daemon=True,
+        )
+        process_audio_thread.start()
+        microphone_watchdog = loop.create_task(watch_microphone(microphone_activity, mic.name, _exit_without_microphone))
 
     # Auto discovery (zeroconf, mDNS)
     discovery = HomeAssistantZeroconf(
@@ -1116,8 +1130,10 @@ async def main() -> None:
     except KeyboardInterrupt:
         pass
     finally:
-        microphone_watchdog.cancel()
-        process_audio_thread.join()
+        if microphone_watchdog is not None:
+            microphone_watchdog.cancel()
+        if process_audio_thread is not None:
+            process_audio_thread.join()
         if peripheral_api is not None:
             await peripheral_api.stop()
         # Fork: shut down the Sendspin subsystem cleanly
@@ -1411,6 +1427,23 @@ def _exit_without_microphone() -> None:
     """Exit the whole process at once, so that Docker or systemd restarts it with a working microphone."""
     logging.shutdown()
     os._exit(1)  # pylint: disable=protected-access
+
+
+def _default_input():
+    """Default input of the audio server, or None if it reports none (no input devices, or the default is gone)."""
+    try:
+        return sc.default_microphone()
+    except Exception as err:  # pylint: disable=broad-except
+        _LOGGER.debug("The audio server reports no usable default input: %r", err)
+        return None
+
+
+def _exit_with_input_devices() -> NoReturn:
+    """Log the available input devices and exit, so that Docker or systemd tries again."""
+    _LOGGER.error("Available input devices:")
+    for line in input_device_lines(split_input_devices(sc.all_microphones(include_loopback=True))):
+        _LOGGER.error("%s", line)
+    sys.exit(1)
 
 
 def run():
