@@ -95,7 +95,7 @@ Wake word slots: HA can activate up to 2 wake words. `preferences.active_wake_wo
 
 **HA quirk:** `ButtonEventSensorEntity` must not yield an `EventResponse` with an empty `event_type`. HA then fails the whole config entry.
 
-**Feature detection on aioesphomeapi:** `_HAS_AUDIO_DATA2` checks the protobuf descriptor. Do this for newer proto fields, because `aioesphomeapi` is pinned (`==45.3.1`).
+**Feature detection on aioesphomeapi:** `_HAS_AUDIO_DATA2` checks the protobuf descriptor. Do this for newer proto fields, because `aioesphomeapi` is pinned (`==46.31.0`).
 
 ## Change checklists
 
