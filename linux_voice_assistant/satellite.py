@@ -74,6 +74,7 @@ from .led_light_entities import LedStateLightEntity
 from .models import AvailableWakeWord, ServerState, WakeWordType
 from .peripheral_api import LVAEvent
 from .wake_arbitration import WakeArbiter, round_energy
+from .wake_word import stored_slot_sensitivities
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -1269,7 +1270,8 @@ class VoiceSatelliteProtocol(APIServer):
 
             # Get old positions before modification
             old_positions: Dict[str, int] = {}
-            for idx, ww_id in enumerate(self.state.preferences.active_wake_words):
+            stored_wake_word_ids = list(self.state.preferences.active_wake_words)
+            for idx, ww_id in enumerate(stored_wake_word_ids):
                 if ww_id is not None and idx < 2:
                     old_positions[ww_id] = idx
 
@@ -1329,6 +1331,13 @@ class VoiceSatelliteProtocol(APIServer):
             _LOGGER.debug("Active wake words: %s", active_wake_words)
             _LOGGER.debug("Wake word positions: [0]=%s, [1]=%s", new_wake_words[0], new_wake_words[1])
 
+            self.state.preferences.wake_word_1_sensitivity, self.state.preferences.wake_word_2_sensitivity = stored_slot_sensitivities(
+                stored_wake_word_ids,
+                new_wake_words,
+                self.state.available_wake_words,
+                first_sensitivity=self.state.preferences.wake_word_1_sensitivity,
+                second_sensitivity=self.state.preferences.wake_word_2_sensitivity,
+            )
             self.state.preferences.active_wake_words = new_wake_words
             self.state.save_preferences()
             self.state.wake_words_changed = True

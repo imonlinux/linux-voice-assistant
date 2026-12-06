@@ -64,7 +64,7 @@ Details:
 - **Wake word while a timer rings.** Saying the wake word silences the ringing timer and starts a normal interaction.
 - **Starting by button.** A peripheral button can start listening without a wake word. Instead of the wake sound, the start-listening sound (`--start-listening-sound`) plays; everything else is identical. This also silences a ringing timer.
 - **Errors.** If the pipeline reports an error, peripherals receive a `pipeline_error` event. See [peripheral_api.md](peripheral_api.md).
-- **Two wake words.** Home Assistant can activate up to two wake words at once. Each has its own sensitivity setting (*Wake Word 1/2 Sensitivity*).
+- **Two wake words.** Home Assistant can activate up to two wake words at once. Each has its own sensitivity setting (*Wake Word 1/2 Sensitivity*). The sensitivities are stored in the preferences file. A slot without a stored value gets the cutoff (`probability_cutoff`) of its wake word's model, which is stored right away. A value set in Home Assistant is stored and kept while the slot keeps its wake word, also across restarts. When another wake word is selected for the slot, its stored value is replaced by the new model's cutoff, shown in Home Assistant as the new sensitivity. Selecting "No wake word" for a slot keeps its value.
 
 ---
 
@@ -156,7 +156,7 @@ What it does:
 
 The stop word does **not** stop music that you started from Home Assistant. Use the media player (or a peripheral button) for that.
 
-The detection sensitivity can be adjusted with the *Stop Word Sensitivity* number in Home Assistant.
+The detection sensitivity can be adjusted with the *Stop Word Sensitivity* number in Home Assistant. It is stored in the preferences file. Without a stored value it starts at the cutoff (`probability_cutoff`) of the stop word model, which is stored right away.
 
 ---
 

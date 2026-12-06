@@ -10,7 +10,7 @@ import threading
 import time
 from dataclasses import fields as dataclass_fields
 from pathlib import Path
-from typing import Any, Dict, List, NoReturn, Optional, Union
+from typing import Any, Dict, List, NoReturn, Optional, Sequence, Union
 
 import numpy as np
 import soundcard as sc
@@ -47,7 +47,7 @@ from .util import (
     get_version,
 )
 from .wake_arbitration import WakeArbiter, WakeLevelRing
-from .wake_word import find_available_wake_words, load_stop_model, load_wake_models
+from .wake_word import find_available_wake_words, load_stop_model, load_wake_models, stored_slot_sensitivities
 from .webrtc import WebRTCProcessor
 from .xvf3800_button_controller import XVF3800ButtonController
 from .zeroconf import HomeAssistantZeroconf
@@ -848,10 +848,6 @@ async def main() -> None:
     initial_volume = max(0.0, min(1.0, float(initial_volume)))
     preferences.volume = initial_volume
 
-    # Load stop word sensitivity from preferences on startup, and ensure it's between 0.0 and 1.0
-    initial_threshold = initial_stop_word_threshold(preferences.stop_word_sensitivity)
-    preferences.stop_word_sensitivity = initial_threshold
-
     # Load button-lock state from preferences on startup. This must happen
     # before ServerState is constructed (and therefore before the peripheral
     # WebSocket server can accept any connection), because the very first
@@ -897,6 +893,26 @@ async def main() -> None:
     # TODO: allow openWakeWord for "stop"
     stop_model = load_stop_model(wake_word_dirs, args.stop_model)
     assert stop_model is not None
+
+    # Sensitivities come from the preferences; missing ones are taken from the model files and stored
+    stored_wake_word_ids = list(preferences.active_wake_words)
+    initial_threshold = initial_stop_word_threshold(preferences.stop_word_sensitivity, stop_model.probability_cutoff)
+    wake_word_layout: Sequence[Optional[str]] = sorted(active_wake_words) if fallback_used else stored_wake_word_ids
+    first_sensitivity, second_sensitivity = stored_slot_sensitivities(
+        stored_wake_word_ids,
+        wake_word_layout,
+        available_wake_words,
+        first_sensitivity=preferences.wake_word_1_sensitivity,
+        second_sensitivity=preferences.wake_word_2_sensitivity,
+    )
+    sensitivities_changed = (initial_threshold, first_sensitivity, second_sensitivity) != (
+        preferences.stop_word_sensitivity,
+        preferences.wake_word_1_sensitivity,
+        preferences.wake_word_2_sensitivity,
+    )
+    preferences.stop_word_sensitivity = initial_threshold
+    preferences.wake_word_1_sensitivity = first_sensitivity
+    preferences.wake_word_2_sensitivity = second_sensitivity
 
     state = ServerState(
         name=device_name,
@@ -953,6 +969,9 @@ async def main() -> None:
         state.wake_words = wake_models
         state.save_preferences()
         state.wake_words_changed = True
+    elif sensitivities_changed:
+        # Persist sensitivities that were filled in from the model files
+        state.save_preferences()
 
     if args.enable_thinking_sound or args.mic_auto_gain or args.mic_noise_suppression:
         state.save_preferences()

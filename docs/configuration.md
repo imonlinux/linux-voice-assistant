@@ -127,7 +127,7 @@ Values range from `0.0` to `1.0`:
  
 - **Higher value** (e.g. `0.95`) → more selective, fewer false activations, may miss quieter or accented speech
 - **Lower value** (e.g. `0.50`) → more responsive, but more likely to trigger on similar-sounding words
-The defaults are read directly from each model's `.json` manifest file (the `probability_cutoff` field), so bundled models like `okay_nabu` (0.85), `hey_jarvis` (0.97), and custom downloaded models all start at their author-tested baseline. Changes made in the Home Assistant UI are persisted in `preferences.json` and survive restarts.
+The defaults are read directly from each model's `.json` manifest file (the `probability_cutoff` field), so bundled models like `okay_nabu` (0.85), `hey_jarvis` (0.97), and custom downloaded models all start at their author-tested baseline. Changes made in the Home Assistant UI are persisted in `preferences.json` and survive restarts. A missing value is taken from the model's manifest and stored. When you select another wake word for a slot, its value is replaced by the cutoff of the new model. Selecting "No wake word" for a slot keeps its value.
  
 **Tuning guide:**
  

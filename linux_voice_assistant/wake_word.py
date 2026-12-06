@@ -2,7 +2,7 @@
 import json
 import logging
 from pathlib import Path
-from typing import Dict, List, Optional, Set, Union
+from typing import Dict, List, Optional, Sequence, Set, Tuple, Union
 
 from pymicro_wakeword import MicroWakeWord
 from pyopen_wakeword import OpenWakeWord
@@ -275,3 +275,44 @@ def load_stop_model(wake_word_dirs: List[Path], stop_model_id: str) -> Optional[
 
     _LOGGER.warning("Stop model '%s' could not be found in any search directory", stop_model_id)
     return None
+
+
+FALLBACK_THRESHOLD = 0.7
+
+
+def stored_slot_sensitivities(
+    old_slot_ids: Sequence[Optional[str]],
+    new_slot_ids: Sequence[Optional[str]],
+    available_wake_words: Dict[str, AvailableWakeWord],
+    first_sensitivity: Optional[float],
+    second_sensitivity: Optional[float],
+) -> Tuple[Optional[float], Optional[float]]:
+    """
+    Decide the sensitivities of Wake Word 1 and 2 to store for a slot layout.
+    :param old_slot_ids: Wake word ids of slot 0 and 1 before the change, None for an empty slot.
+    :param new_slot_ids: Wake word ids of slot 0 and 1 after the change, None for an empty slot.
+    :param available_wake_words: Available wake words, for the cutoff of each model.
+    :param first_sensitivity: Stored sensitivity of Wake Word 1, None if none is stored.
+    :param second_sensitivity: Stored sensitivity of Wake Word 2, None if none is stored.
+    :return: The sensitivities of Wake Word 1 and 2 to store.
+
+    A slot that keeps its wake word keeps its stored sensitivity. A slot that gets another wake word,
+    or has no stored sensitivity, gets the cutoff of its model. An empty slot keeps its stored sensitivity.
+    Pass the same layout twice to only fill in missing sensitivities.
+    """
+    result = [first_sensitivity, second_sensitivity]
+    for slot, stored in enumerate(result):
+        old_id = old_slot_ids[slot] if slot < len(old_slot_ids) else None
+        new_id = new_slot_ids[slot] if slot < len(new_slot_ids) else None
+        if new_id is None or (stored is not None and new_id == old_id):
+            continue
+
+        available_word = available_wake_words.get(new_id)
+        cutoff = available_word.probability_cutoff if available_word else FALLBACK_THRESHOLD
+        if stored is None:
+            _LOGGER.debug("Wake Word %d sensitivity set to %.3f, the cutoff of '%s' (none stored)", slot + 1, cutoff, new_id)
+        else:
+            _LOGGER.debug("Wake Word %d sensitivity %.3f replaced by %.3f, the cutoff of '%s' (slot changed from '%s')", slot + 1, stored, cutoff, new_id, old_id)
+        result[slot] = cutoff
+
+    return result[0], result[1]
