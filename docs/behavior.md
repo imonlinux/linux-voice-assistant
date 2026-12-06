@@ -33,10 +33,13 @@ LVA has two independent audio players that share one volume setting:
 
 The music player can be sent to a different sound card with `--music-output-device`. By default both use `--audio-output-device`.
 
+Both players start a sound as soon as the output accepts it; no silence is played ahead of it, and the sound is played to its end. When playback is paused, the player pauses its output stream instead of feeding it silence.
+
 Two rules apply everywhere:
 
 - **Music is never ended by the assistant on its own.** During a conversation it is lowered (*ducked*). During a TTS / announcement sent to the media player (for example `tts.speak` with `announce: true`) it is **paused** for the duration of the announcement and then resumed. Only an explicit *stop* from Home Assistant or a peripheral, or losing the connection to Home Assistant (see below), stops it for good.
 - **Ducking** means the music volume is reduced to **50 %** of the volume you set. When the interaction is over it returns to 100 % of your set volume.
+- **When a sound counts as finished.** Whatever waits for a sound or reply (listening after the wake sound, restoring the music, the next sound of a playlist, the pause before the timer sound repeats) starts when the sound has been played out of the speaker, about 0.1 s after its last sample. The output keeps up to about a second of audio in a buffer, so LVA works out how much of the file is still in it from the file's length and the position played so far. A short chime therefore ends after its own length, not after a fixed second. If the length of the file is unknown (for example a stream), LVA waits a fixed 0.9 s. The wait is logged at debug level (`Playout delay`, with the length, the played position and the time left).
 
 ---
 
