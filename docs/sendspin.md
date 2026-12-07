@@ -29,7 +29,8 @@ synchronized output stage.
   "player": {
     "sync_target_latency_ms": 250,
     "output_latency_ms": 0,
-    "output_device": null
+    "output_device": null,
+    "volume_control": "software"
   },
   "coordination": {
     "duck_during_voice": true,
@@ -52,6 +53,7 @@ synchronized output stage.
 | `player.sync_target_latency_ms` | 250 | Audio the server keeps buffered at this player. Also the playback start gate. Higher = more jitter headroom, more startup latency. |
 | `player.output_latency_ms` | 0 | Static delay compensation, clamped to 0–5000 ms. Raise only if this device consistently plays early relative to others in the group. |
 | `player.output_device` | *(system default)* | sounddevice output device name. |
+| `player.volume_control` | software | How the Music Assistant volume slider is applied. `software` scales only the Sendspin stream. `system` sets the OS default output volume instead (wpctl, pactl or amixer, like `audio.volume_sync`) and keeps the stream at full scale, so voice replies and chimes follow the music volume, see [Volume](#volume). |
 | `coordination.duck_during_voice` | true | Duck the music while the voice assistant listens/thinks/responds. |
 | `coordination.duck_gain` | 0.3 | Duck multiplier (0 = silence, 1 = no ducking). |
 
@@ -75,6 +77,31 @@ synchronized output stage.
 Volume and mute commands from Music Assistant are applied to the output
 stage and echoed back via `client/state`, so MA's slider always reflects the
 device.
+
+## Volume
+
+By default (`player.volume_control: "software"`) the Music Assistant slider
+scales only the Sendspin music stream. Voice replies, chimes and timers keep
+their own volume, set on the device's media player entity in Home Assistant.
+
+With `player.volume_control: "system"` the slider sets the volume of the OS
+default output (the sink voice and music share) and the stream itself stays at
+full scale. Voice replies and chimes then follow the music volume. A typical
+setup leaves the Home Assistant media player at 100 % and uses Music
+Assistant's per-player volume limit as the overall cap.
+
+- The value is applied when LVA connects to Music Assistant and on every
+  volume change. Rapid slider moves are collapsed so only the newest value is
+  written.
+- The slider maps onto the sink's own volume scale (`wpctl` / `pactl`
+  percentage), not onto the software curve used in `software` mode.
+- Mute and voice ducking still act on the stream only.
+- It acts on the **default** sink. If the default sink is a filter (for
+  example a crossover or EQ built with a PipeWire filter-chain), the volume is
+  reduced before the filter, which keeps the filter's own gain stages from
+  clipping.
+- Do not combine it with `audio.volume_sync`: that option sets the same OS
+  output from the Home Assistant volume at startup, and the last writer wins.
 
 ## Player identity in Music Assistant
 

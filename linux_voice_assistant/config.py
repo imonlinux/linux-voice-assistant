@@ -19,6 +19,11 @@ _LOGGER = logging.getLogger(__name__)
 
 T = TypeVar("T")
 
+# sendspin.player.volume_control values
+SENDSPIN_VOLUME_CONTROL_SOFTWARE = "software"
+SENDSPIN_VOLUME_CONTROL_SYSTEM = "system"
+SENDSPIN_VOLUME_CONTROLS = (SENDSPIN_VOLUME_CONTROL_SOFTWARE, SENDSPIN_VOLUME_CONTROL_SYSTEM)
+
 
 # -----------------------------------------------------------------------------
 # Helpers
@@ -406,6 +411,12 @@ class SendspinPlayerConfig:
     # None/omitted = system default output device.
     output_device: Optional[str] = None
 
+    # How Music Assistant's volume slider is applied:
+    # "software" scales the Sendspin stream only (default);
+    # "system" sets the OS default output volume (wpctl/pactl/amixer) instead,
+    # so voice replies and chimes follow the music volume as well.
+    volume_control: str = SENDSPIN_VOLUME_CONTROL_SOFTWARE
+
     # Decoder configuration (Milestone 4: wired-through, used in later milestones)
     decoder_backend: str = "auto"  # auto|ffmpeg|none
     ffmpeg_path: str = "ffmpeg"
@@ -459,6 +470,11 @@ class SendspinPlayerConfig:
         if self.decoder_backend not in ("auto", "ffmpeg", "none"):
             _LOGGER.warning("sendspin.player.decoder_backend=%r invalid; using 'auto'", self.decoder_backend)
             self.decoder_backend = "auto"
+
+        self.volume_control = str(self.volume_control or SENDSPIN_VOLUME_CONTROL_SOFTWARE).lower().strip()
+        if self.volume_control not in SENDSPIN_VOLUME_CONTROLS:
+            _LOGGER.warning("sendspin.player.volume_control=%r invalid; using %r", self.volume_control, SENDSPIN_VOLUME_CONTROL_SOFTWARE)
+            self.volume_control = SENDSPIN_VOLUME_CONTROL_SOFTWARE
 
 
 @dataclass

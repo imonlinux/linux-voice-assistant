@@ -237,6 +237,108 @@ def test_server_command_without_player_section_is_ignored(tmp_path: Path) -> Non
     assert client._user_volume == 100
 
 
+def _make_volume_client(tmp_path: Path, volume_control: str) -> tuple[LVASendspinClient, MagicMock, list]:
+    from linux_voice_assistant.config import SendspinPlayerConfig
+
+    client = make_client(tmp_path, make_config(player=SendspinPlayerConfig(volume_control=volume_control)), EventBus(track_events=True))
+    output = MagicMock()
+    client._output = output
+    tasks: list = []
+    client.loop = MagicMock()
+    client.loop.is_running.return_value = True
+    client.loop.create_task = tasks.append
+    client._connected = True
+    client._client = MagicMock()
+    return client, output, tasks
+
+
+def test_volume_control_system_keeps_stream_full_and_queues_os_volume(tmp_path: Path) -> None:
+    """volume_control=system: MA volume goes to the OS output, the stream stays at full scale."""
+    from types import SimpleNamespace
+
+    from aiosendspin.models.types import PlayerCommand
+
+    client, output, tasks = _make_volume_client(tmp_path, "system")
+
+    client._on_server_command(SimpleNamespace(player=SimpleNamespace(command=PlayerCommand.VOLUME, volume=42)))
+
+    output.set_volume.assert_called_once_with(100, muted=False)
+    assert client._user_volume == 42
+    assert client._system_volume_pending == 42
+    # one OS-volume worker plus the client/state echo
+    assert len(tasks) == 2
+    for task in tasks:
+        if asyncio.iscoroutine(task):
+            task.close()
+
+
+def test_volume_control_software_leaves_os_volume_alone(tmp_path: Path) -> None:
+    """Default volume_control=software: no OS volume change, stream scaled as before."""
+    from types import SimpleNamespace
+
+    from aiosendspin.models.types import PlayerCommand
+
+    client, output, tasks = _make_volume_client(tmp_path, "software")
+
+    client._on_server_command(SimpleNamespace(player=SimpleNamespace(command=PlayerCommand.VOLUME, volume=42)))
+
+    output.set_volume.assert_called_once_with(42, muted=False)
+    assert client._system_volume_pending is None
+    assert len(tasks) == 1, "only the client/state echo"
+
+
+def test_volume_control_system_mute_stays_in_software(tmp_path: Path) -> None:
+    """Mute is applied to the stream and does not queue an OS volume change."""
+    from types import SimpleNamespace
+
+    from aiosendspin.models.types import PlayerCommand
+
+    client, output, tasks = _make_volume_client(tmp_path, "system")
+
+    client._on_server_command(SimpleNamespace(player=SimpleNamespace(command=PlayerCommand.MUTE, mute=True)))
+
+    output.set_volume.assert_called_once_with(100, muted=True)
+    assert client._system_volume_pending is None
+    assert len(tasks) == 1
+
+
+async def test_system_volume_worker_applies_newest_value(tmp_path: Path) -> None:
+    """A burst of slider values collapses to the newest one per OS call."""
+    client, _, _ = _make_volume_client(tmp_path, "system")
+    calls: list = []
+
+    def fake_set_output_volume(volume: float) -> bool:
+        calls.append(volume)
+        if len(calls) == 1:
+            client._system_volume_pending = 70  # arrives while the first call runs
+        return True
+
+    client._system_volume_pending = 30
+    with patch("linux_voice_assistant.sendspin.client.set_output_volume", side_effect=fake_set_output_volume):
+        await client._system_volume_worker()
+
+    assert calls == [pytest.approx(0.30), pytest.approx(0.70)]
+    assert client._system_volume_pending is None
+
+
+async def test_system_volume_worker_logs_when_no_backend(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    client, _, _ = _make_volume_client(tmp_path, "system")
+    client._system_volume_pending = 55
+
+    with patch("linux_voice_assistant.sendspin.client.set_output_volume", return_value=False):
+        await client._system_volume_worker()
+
+    assert "could not set the system output volume to 55%" in caplog.text
+
+
+def test_volume_control_config_validation() -> None:
+    from linux_voice_assistant.config import SendspinPlayerConfig
+
+    assert SendspinPlayerConfig().volume_control == "software"
+    assert SendspinPlayerConfig(volume_control=" System ").volume_control == "system"
+    assert SendspinPlayerConfig(volume_control="loud").volume_control == "software"
+
+
 def test_stream_end_accepts_roles_and_closes_output(tmp_path: Path) -> None:
     """Stream end carries a roles list; the output device is released."""
     client = make_client(tmp_path, make_config(), EventBus())
