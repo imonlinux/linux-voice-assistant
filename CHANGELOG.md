@@ -1,3 +1,37 @@
+<a id="v2.2.2"></a>
+# [v2.2.2 — Microphone robustness and sound fixes (tier-1 upstream ports)](https://github.com/imonlinux/linux-voice-assistant/releases/tag/v2.2.2) - 2026-12-09
+
+Ports the first tier of upstream fixes to the fork: microphone robustness, sound playback fixes, wake word sensitivity handling, and the aioesphomeapi bump.
+
+## Microphone robustness
+
+- Reconnect the microphone after a failed stream, and exit if it does not recover (port of OHF-Voice [#491](https://github.com/imonlinux/linux-voice-assistant/issues/491))
+- Exit when the microphone stops delivering audio without an error (port of OHF-Voice [#672](https://github.com/imonlinux/linux-voice-assistant/issues/672))
+- Never use a monitor source as the default microphone (port of OHF-Voice 5780812)
+
+## Sound fixes
+
+- No duplicate pipeline-ended chime when Home Assistant gives the run to another satellite (port of OHF-Voice 0453141)
+- Sounds finish when their audio has played out, and no silence is padded around every sound (port of OHF-Voice 541a60b + 82ac604)
+- Bundled FLAC sounds converted to 44.1 kHz (port of OHF-Voice [#583](https://github.com/imonlinux/linux-voice-assistant/issues/583))
+
+## Wake word
+
+- Missing per-slot sensitivities are taken from the model files and replaced when the wake word changes (port of OHF-Voice [#683](https://github.com/imonlinux/linux-voice-assistant/issues/683), adapted to the fork preferences layer)
+
+## Dependencies
+
+- aioesphomeapi 45.3.1 -> 46.31.0 (ports of OHF-Voice 221994f + afbf084)
+
+## Validation
+
+pytest 909 passed / 1 skipped, pylint 10.00/10, mypy, flake8, black and isort clean on the merged tree. Tested on fleet hardware via update_lva on the port branch prior to merge.
+
+**Full changelog**: https://github.com/imonlinux/linux-voice-assistant/compare/v2.2.1...v2.2.2
+
+[Changes][v2.2.2]
+
+
 <a id="v2.2.1"></a>
 # [v2.2.1 — Fix muted microphone on Home Assistant 2026.12](https://github.com/imonlinux/linux-voice-assistant/releases/tag/v2.2.1) - 2026-12-03
 
@@ -220,6 +254,7 @@ sh ~/linux-voice-assistant/script/update_lva.sh
 [Changes][v1.1.0]
 
 
+[v2.2.2]: https://github.com/imonlinux/linux-voice-assistant/compare/v2.2.1...v2.2.2
 [v2.2.1]: https://github.com/imonlinux/linux-voice-assistant/compare/v2.2.0...v2.2.1
 [v2.2.0]: https://github.com/imonlinux/linux-voice-assistant/compare/v2.1.0...v2.2.0
 [v2.1.0]: https://github.com/imonlinux/linux-voice-assistant/compare/v2.0.0...v2.1.0
