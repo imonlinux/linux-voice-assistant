@@ -767,6 +767,7 @@ async def main() -> None:
         mac_address=state.mac_address,
         host_ip_address=host_ip_address,
         encrypted=noise_psk is not None,
+        friendly_name=state.friendly_name,
     )
 
     # ------------------------------------------------------------------

@@ -23,12 +23,14 @@ class HomeAssistantZeroconf:
         host_ip_address: str,
         name: Optional[str] = None,
         encrypted: bool = False,
+        friendly_name: Optional[str] = None,
     ) -> None:
         self.port = port
         self.encrypted = encrypted
         self.mac_address = mac_address
         self.name = name or self.mac_address
         self.host_ip_address = host_ip_address
+        self.friendly_name = friendly_name
 
         self._aiozc = AsyncZeroconf()
 
@@ -59,6 +61,13 @@ class HomeAssistantZeroconf:
             # As ESPHome advertises it: Home Assistant then asks for the key when adding the device.
             properties["api_encryption"] = "Noise_NNpsk0_25519_ChaChaPoly_SHA256"
 
+        # Advertise the human-readable name so Home Assistant's discovery card
+        # shows it instead of the raw service name (lva-<mac>). The ESPHome
+        # integration prefers this TXT property when presenting a discovered
+        # entry.
+        if self.friendly_name:
+            properties["friendly_name"] = self.friendly_name
+
         return AsyncServiceInfo(
             "_esphomelib._tcp.local.",
             f"{self.name}._esphomelib._tcp.local.",
@@ -76,6 +85,7 @@ async def start_discovery(
     host_ip_address: str,
     name: Optional[str] = None,
     encrypted: bool = False,
+    friendly_name: Optional[str] = None,
 ) -> Optional[HomeAssistantZeroconf]:
     """
     Register the mDNS service for Home Assistant discovery, unless discovery is disabled.
@@ -85,6 +95,7 @@ async def start_discovery(
     :param host_ip_address: IP address to announce.
     :param name: Device name to announce, defaults to the MAC address.
     :param encrypted: Announce that the API needs an encryption key.
+    :param friendly_name: Human-readable name to advertise in the TXT properties.
     :return: The running discovery, or None when it is disabled.
     """
     if not enabled:
@@ -97,6 +108,7 @@ async def start_discovery(
         mac_address=mac_address,
         host_ip_address=host_ip_address,
         encrypted=encrypted,
+        friendly_name=friendly_name,
     )
     await discovery.register_server()
     return discovery
