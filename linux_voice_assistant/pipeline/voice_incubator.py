@@ -106,6 +106,10 @@ class VoiceIncubatorPipeline:
         """Forget the conversation because the connection to Home Assistant was lost."""
         raise NotImplementedError(_NOT_IMPLEMENTED)
 
+    def stand_down(self) -> None:
+        """End the current turn quietly because another satellite won wake word arbitration."""
+        raise NotImplementedError(_NOT_IMPLEMENTED)
+
     def end_after_last_disconnect(self, timer_ringing: bool) -> None:
         """
         Release ducking and stop playback after the last connection to Home Assistant was lost.

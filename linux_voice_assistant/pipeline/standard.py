@@ -356,6 +356,29 @@ class StandardPipeline:  # pylint: disable=too-many-instance-attributes
             self._finish_stopped_pipeline()
         _LOGGER.debug("Pipeline stopped manually (%s)", stop.value)
 
+    def stand_down(self) -> None:
+        """End the current turn quietly because another satellite won wake word arbitration (see wake_arbitration.py): it heard
+        the wake word louder, so this satellite stops without listening and without the pipeline ended sound."""
+        stop = PipelineStop.for_phase(
+            run_requested=self._run_requested and self._pipeline_active,
+            reply_started=self._tts_played,
+            follow_up_pending=self._follow_up_pending,
+            listening_pending=self._listening_pending and self._pipeline_active,
+        )
+        self._pipeline_active = False
+        self._follow_up_pending = False
+        # The done callback of a sound must not finish the conversation or start listening; the pipeline was stopped here.
+        self._listening_pending = False
+        self._continue_conversation = False
+        self.state.stop_word_requests.release(_STOP_WORD_OWNER)
+        if stop == PipelineStop.ABORT_RUN:
+            self._abort_run()
+        self.state.tts_player.stop()
+        # No pipeline ended sound: the winning satellite answers, this one goes idle in silence.
+        self.unduck()
+        self._emit(LVAEvent.IDLE)
+        _LOGGER.debug("Pipeline stood down for wake word arbitration (%s)", stop.value)
+
     # ------------------------------------------------------------------
     # TTS
     # ------------------------------------------------------------------

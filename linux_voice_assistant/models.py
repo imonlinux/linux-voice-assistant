@@ -143,6 +143,11 @@ class Preferences:
     # Volume of the Sendspin stream in the sound server before and after ducking (``pulse`` mode), 1.0 is 100 %. Set until it is restored.
     sendspin_stream_ducked_from: Optional[float] = None
     sendspin_stream_ducked_to: Optional[float] = None
+    # Wake word arbitration: satellites that hear the same wake word settle over UDP which one answers.
+    # See wake_arbitration.py and docs/wake-word-arbitration.md.
+    wake_arbitration_enabled: bool = False
+    wake_arbitration_window_ms: int = 400  # settle window, the protocol allows 100-500
+    wake_arbitration_offset_db: float = 0.0  # trims a device whose microphone hears the room differently, -30..+30
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "Preferences":
@@ -299,6 +304,16 @@ class ServerState:
 
     # Step of making Home Assistant read the wake word list again, see wake_word/reload.py. Not stored; starts from the preferences.
     wake_word_list_reload: WakeWordListReload = WakeWordListReload.NONE
+
+    # --- Wake word arbitration, see wake_arbitration.py ---
+    # Ring of recent per-20ms dBFS levels from the raw primary mic channel (before software gain and WebRTC AGC/NS), fed by the
+    # audio loop; the energy metric at wake time reads this. None until the audio loop starts.
+    wake_levels: "Optional[Any]" = None  # wake_arbitration.WakeLevelRing at runtime
+    # Running arbiter, when the preference enables it. None = arbitration off.
+    wake_arbiter: "Optional[Any]" = None  # wake_arbitration.WakeArbiter at runtime
+    wake_arbitration_entity: "Optional[Any]" = None  # WakeArbitrationSwitchEntity
+    wake_arbitration_window_entity: "Optional[Any]" = None  # WakeArbitrationWindowNumberEntity
+    wake_arbitration_offset_entity: "Optional[Any]" = None  # WakeArbitrationOffsetNumberEntity
 
     def __post_init__(self) -> None:
         self.timer_alarm = TimerAlarm(self)

@@ -42,6 +42,8 @@ from aioesphomeapi.model import (
     VoiceAssistantTimerEventType,
 )
 from google.protobuf import message
+from pymicro_wakeword import MicroWakeWord
+from pyopen_wakeword import OpenWakeWord
 
 from .api_server import APIServer
 from .entity import (
@@ -57,20 +59,24 @@ from .entity import (
     ThinkingSoundEntity,
     TimerRingingSwitchEntity,
     VoicePipelineSelectEntity,
+    WakeArbitrationOffsetNumberEntity,
+    WakeArbitrationSwitchEntity,
+    WakeArbitrationWindowNumberEntity,
     WakeWord1SensitivityNumberEntity,
     WakeWord2SensitivityNumberEntity,
 )
 from .home_assistant_time import check_clock_offset, clock_offset, request_time_periodically
-from .models import ServerState
+from .models import DetectionResult, ServerState
 from .network import describe_peer
 from .peripheral_api import LVAEvent
 from .pipeline import StandardPipeline, VoicePipeline
 from .pipeline.choice import FALLBACK_LABEL, PipelineChoice, active_pipeline_label, pipeline_choice_from_name, pipeline_options, running_pipeline, warn_if_placeholder
 from .pipeline.wake_word_verification import WakeWordVerificationPipeline
 from .timers import GET_TIMERS_TIMEOUT_SECONDS, TimerEvent, TimerSync
+from .wake_arbitration import ArbitrationResult, WakeArbiter, round_energy
 from .wake_word.detection import stored_slot_sensitivities
 from .wake_word.download import describe_external_wake_word, download_external_wake_word, external_wake_word_id, is_supported, wake_words_to_download
-from .wake_word.names import offered_wake_words
+from .wake_word.names import name_for_wake_word_id, offered_wake_words
 from .wake_word.reload import RECONNECT_DELAY_SECONDS, HandshakeAction, WakeWordListReload, handshake_action, reported_active_wake_words
 from .wake_word.wake_word import find_matching_wake_word_id, wake_word_ids_for_selections, wake_word_selections_for_ids
 from .wake_word_audio import is_wake_word_audio_requested
@@ -375,6 +381,70 @@ class VoiceSatelliteProtocol(APIServer):
 
         active_pipeline_sensor.server = self
         active_pipeline_sensor.update_get_active(self._get_active_voice_pipeline_name)
+
+        # Wake word arbitration — enable switch plus its window and per-device offset, all configuration entities.
+        # The switch starts and stops the arbiter at runtime (see _set_wake_arbitration_enabled).
+        wake_arbitration_entity = self.state.wake_arbitration_entity
+        if wake_arbitration_entity is None:
+            wake_arbitration_entity = WakeArbitrationSwitchEntity(
+                server=self,
+                key=len(self.state.entities),
+                name="Wake Arbitration",
+                object_id="wake_arbitration",
+                get_enabled=lambda: self.state.preferences.wake_arbitration_enabled,
+                set_enabled=self._set_wake_arbitration_enabled,
+            )
+            self.state.entities.append(wake_arbitration_entity)
+            self.state.wake_arbitration_entity = wake_arbitration_entity
+        elif wake_arbitration_entity not in self.state.entities:
+            self.state.entities.append(wake_arbitration_entity)
+
+        wake_arbitration_entity.server = self
+        wake_arbitration_entity.update_get_enabled(lambda: self.state.preferences.wake_arbitration_enabled)
+        wake_arbitration_entity.update_set_enabled(self._set_wake_arbitration_enabled)
+        wake_arbitration_entity.sync_with_state()
+
+        wake_arbitration_window_entity = self.state.wake_arbitration_window_entity
+        if wake_arbitration_window_entity is None:
+            wake_arbitration_window_entity = WakeArbitrationWindowNumberEntity(
+                server=self,
+                key=len(self.state.entities),
+                name="Arbitration Window",
+                object_id="wake_arbitration_window",
+                get_value=lambda: float(self.state.preferences.wake_arbitration_window_ms),
+                set_value=self._set_wake_arbitration_window,
+                initial_value=float(self.state.preferences.wake_arbitration_window_ms),
+            )
+            self.state.entities.append(wake_arbitration_window_entity)
+            self.state.wake_arbitration_window_entity = wake_arbitration_window_entity
+        elif wake_arbitration_window_entity not in self.state.entities:
+            self.state.entities.append(wake_arbitration_window_entity)
+
+        wake_arbitration_window_entity.server = self
+        wake_arbitration_window_entity.update_get_value(lambda: float(self.state.preferences.wake_arbitration_window_ms))
+        wake_arbitration_window_entity.update_set_value(self._set_wake_arbitration_window)
+        wake_arbitration_window_entity.sync_with_state()
+
+        wake_arbitration_offset_entity = self.state.wake_arbitration_offset_entity
+        if wake_arbitration_offset_entity is None:
+            wake_arbitration_offset_entity = WakeArbitrationOffsetNumberEntity(
+                server=self,
+                key=len(self.state.entities),
+                name="Arbitration Offset",
+                object_id="wake_arbitration_offset_db",
+                get_value=lambda: float(self.state.preferences.wake_arbitration_offset_db),
+                set_value=self._set_wake_arbitration_offset,
+                initial_value=float(self.state.preferences.wake_arbitration_offset_db),
+            )
+            self.state.entities.append(wake_arbitration_offset_entity)
+            self.state.wake_arbitration_offset_entity = wake_arbitration_offset_entity
+        elif wake_arbitration_offset_entity not in self.state.entities:
+            self.state.entities.append(wake_arbitration_offset_entity)
+
+        wake_arbitration_offset_entity.server = self
+        wake_arbitration_offset_entity.update_get_value(lambda: float(self.state.preferences.wake_arbitration_offset_db))
+        wake_arbitration_offset_entity.update_set_value(self._set_wake_arbitration_offset)
+        wake_arbitration_offset_entity.sync_with_state()
 
         # NOTE: ButtonEventSensorEntity is NOT created here unconditionally.
         # It is only materialised when a peripheral sends the register_button
@@ -733,6 +803,132 @@ class VoiceSatelliteProtocol(APIServer):
             _LOGGER.debug("Unmuting voice assistant (voice_assistant.start_continuous)")
             self.state.tts_player.play(self.state.unmute_sound)
             self._emit(LVAEvent.IDLE)
+
+    # ------------------------------------------------------------------
+    # Wake word arbitration
+    # ------------------------------------------------------------------
+
+    def _set_wake_arbitration_enabled(self, enabled: bool) -> None:
+        """
+        WakeArbitrationSwitchEntity callback — persist and (re)start the arbiter.
+        :param enabled: New switch state from Home Assistant.
+        """
+        enabled = bool(enabled)
+        self.state.preferences.wake_arbitration_enabled = enabled
+        self.state.preferences.save(self.state.preferences_path)
+        arbiter = self.state.wake_arbiter
+        if enabled:
+            if arbiter is None:
+                arbiter = WakeArbiter()
+                self.state.wake_arbiter = arbiter
+            if not arbiter.running:
+                arbiter.start()
+            if not arbiter.running:
+                # Transport failed to open (e.g. port in use); report the switch back off so HA does not show a lie.
+                self.state.preferences.wake_arbitration_enabled = False
+                self.state.preferences.save(self.state.preferences_path)
+                _LOGGER.warning("Wake arbitration could not start; switch left off")
+                return
+            _LOGGER.info(
+                "Wake arbitration enabled (window %d ms, offset %+.1f dB)",
+                max(100, min(500, int(self.state.preferences.wake_arbitration_window_ms))),
+                self.state.preferences.wake_arbitration_offset_db,
+            )
+        else:
+            if arbiter is not None and arbiter.running:
+                arbiter.stop()
+            _LOGGER.info("Wake arbitration disabled")
+
+    def _set_wake_arbitration_window(self, value: float) -> None:
+        """
+        Arbitration window number callback — clamp to the protocol range 100-500 ms and persist.
+        :param value: New window in ms from Home Assistant.
+        """
+        window = max(100, min(500, int(round(value))))
+        self.state.preferences.wake_arbitration_window_ms = window
+        self.state.preferences.save(self.state.preferences_path)
+        _LOGGER.info("Wake arbitration window set to: %d ms", window)
+
+    def _set_wake_arbitration_offset(self, value: float) -> None:
+        """
+        Arbitration offset number callback — clamp to -30..+30 dB and persist.
+        :param value: New offset in dB from Home Assistant.
+        """
+        offset = max(-30.0, min(30.0, float(value)))
+        self.state.preferences.wake_arbitration_offset_db = offset
+        self.state.preferences.save(self.state.preferences_path)
+        _LOGGER.info("Wake arbitration offset set to: %+.1f dB", offset)
+
+    def arbitration_allow(self, wake_word: Union[MicroWakeWord, OpenWakeWord], detection: Optional[DetectionResult]) -> bool:
+        """
+        Gate a wake word detection through network arbitration, before the pipeline starts (see wake_arbitration.py).
+
+        Broadcasts a claim for this wake and waits out the settle window. Returns False when a rival satellite heard the wake
+        word louder and this device must stay quiet, True otherwise. Also True when there is nothing to settle: arbitration
+        off, transport down, muted, or not enough recent audio — in which case the wake is answered exactly as without
+        arbitration (fail-open). After a win, a worker thread watches for a louder late claim inside a second window and
+        stands the pipeline down when one arrives.
+
+        :param wake_word: The wake word model that detected.
+        :param detection: Slot and score of the detection, used to resolve the phrase claims group by.
+        :return: True if this device may answer the wake word.
+        """
+        arbiter = self.state.wake_arbiter
+        wake_levels = self.state.wake_levels
+        if arbiter is None or not arbiter.running or wake_levels is None or self.state.muted:
+            return True
+        phrase = name_for_wake_word_id(detection.wake_word_id, self.state.available_wake_words) if detection is not None else wake_word.wake_word  # type: ignore[union-attr]
+        raw = wake_levels.wake_energy()
+        if raw is None:
+            _LOGGER.debug("Wake arbitration skipped: not enough recent audio")
+            return True
+        energy = round_energy(raw + self.state.preferences.wake_arbitration_offset_db)
+        result = arbiter.contend(phrase=phrase, energy=energy, window_s=self._arbitration_window_seconds())
+        if result.won:
+            threading.Thread(
+                target=self._watch_arbitration_overtaken,
+                args=(arbiter, result, self._arbitration_window_seconds()),
+                daemon=True,
+                name="wake-arbitration-overtaken",
+            ).start()
+            return True
+        _LOGGER.info("Wake arbitration: %s heard '%s' louder, standing down", describe_peer(result.winner) if result.winner else "?", phrase)
+        return False
+
+    def _arbitration_window_seconds(self) -> float:
+        """
+        Settle window from the preferences, clamped to the protocol's 100-500 ms.
+        :return: Window in seconds.
+        """
+        return min(0.5, max(0.1, self.state.preferences.wake_arbitration_window_ms / 1000.0))
+
+    def _watch_arbitration_overtaken(self, arbiter: WakeArbiter, result: ArbitrationResult, window: float) -> None:
+        """
+        After a win, stand the pipeline down when a louder claim for the same wake arrives after the window closed (a device
+        that detected the wake word later). Runs on a worker thread; the teardown is scheduled on the event loop.
+        :param arbiter: The running WakeArbiter.
+        :param result: This device's winning ArbitrationResult.
+        :param window: The settle window that was contended, in seconds.
+        """
+        louder = arbiter.overtaken(result, window)
+        if louder is None:
+            return
+        _LOGGER.info(
+            "Wake arbitration: %s claimed it louder (%s dB) after the window, standing down",
+            describe_peer(louder.from_addr),
+            louder.energy,
+        )
+        if self._loop is not None:
+            self._loop.call_soon_threadsafe(self._arbitration_stand_down_on_loop)
+        else:
+            self._arbitration_stand_down_on_loop()
+
+    def _arbitration_stand_down_on_loop(self) -> None:
+        """Quiet teardown of the current turn on the event loop thread (see VoicePipeline.stand_down)."""
+        try:
+            self.pipeline.stand_down()
+        except Exception:  # pylint: disable=broad-except
+            _LOGGER.exception("Wake arbitration stand-down failed")
 
     # ------------------------------------------------------------------
     # Timer event handler

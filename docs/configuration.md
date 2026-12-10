@@ -292,6 +292,25 @@ The values are stored in the preferences file. A missing value is taken from the
 
 </details>
 
+<details id="wake-arbitration">
+<summary><b>Wake Arbitration</b> – Switch and Numbers: let several satellites settle who answers a wake word</summary>
+
+In a room with several voice satellites, two of them often hear the same wake word. With arbitration on, the devices settle on the network which one heard it loudest; that one answers, the others stay quiet. Without it, every satellite answers and Home Assistant keeps only the first run (see `duplicate_wake_up_detected` in the [behavior guide](behavior.md#talking-to-the-assistant)).
+
+| Entity | Description | Default |
+|--------|-------------|---------|
+| **Wake Arbitration** | Switch: turns arbitration on or off at runtime | Off |
+| **Arbitration Window** | Number 100–500 ms: how long a device holds the wake so rivals can speak | 400 |
+| **Arbitration Offset** | Number −30..+30 dB: trims this device's energy by a constant | 0 |
+
+Arbitration is **off by default**; with it off, LVA behaves exactly as before. All three entities are in the *Configuration* category of the device page. The window adds up to its length to the wake handling (the default 400 ms is about the length of the wake chime). The offset helps when one device's microphone systematically hears the room louder or quieter than the others (a device behind a cabinet, a HAT with a hot preamp); positive values make that device more likely to win.
+
+Devices that cannot reach each other over UDP port 2330 (firewall, different network segment) simply fail open: all of them answer, as without arbitration. A muted device never joins the settle.
+
+The protocol, the energy metric and the decision rule are documented in [wake-word-arbitration.md](wake-word-arbitration.md).
+
+</details>
+
 </details>
 
 ### Support

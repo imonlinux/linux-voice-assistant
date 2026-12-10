@@ -97,3 +97,10 @@ class VoicePipeline(Protocol):
         Release ducking and stop playback after the last connection to Home Assistant was lost.
         :param timer_ringing: A timer rings and keeps its own ducking.
         """
+
+    def stand_down(self) -> None:
+        """
+        End the current turn quietly because another satellite won wake word arbitration (it heard the wake word louder, see
+        wake_arbitration.py). Like :meth:`stop_listening`, but without the pipeline ended sound and without ringing timers:
+        the other satellite answers, so this one stays quiet.
+        """

@@ -12,6 +12,7 @@ For the list of Home Assistant entities see [configuration.md](configuration.md)
 - [Talking to the assistant](#talking-to-the-assistant)
   - [Voice pipelines: different ways a conversation runs](#voice-pipelines-different-ways-a-conversation-runs)
   - [Wake word verification by Home Assistant](#wake-word-verification-by-home-assistant)
+  - [Wake word arbitration between satellites](#wake-word-arbitration-between-satellites)
 - [Music and media playback](#music-and-media-playback)
   - [Sendspin player](#sendspin-player)
 - [Announcements](#announcements)
@@ -127,6 +128,15 @@ Home Assistant can check a detected wake word itself (with the Voice support app
 - **Audio before the detection.** LVA keeps it only while it may be needed: not while muted and not while a conversation runs. It starts empty afterwards, so a wake word said within 1.5 s after a conversation or after unmuting is sent with less audio before it. Each detection logs the size and the level (peak and RMS in dBFS) of the audio of both channels at debug level.
 - **Thresholds.** The sensitivity settings stay as they are. LVA does not lower them while verification is active (the Voice PE does).
 - **Unchanged.** A button press, a follow-up question and an announcement that starts a conversation start runs as before, without audio from before.
+
+### Wake word arbitration between satellites
+
+When several satellites sit in one room, two or more of them can hear the same wake word. Without arbitration every one of them starts a run, Home Assistant accepts the first and rejects the rest with `duplicate_wake_up_detected` — every satellite has played its wake chime, and the run goes to the fastest device, not the closest one. Wake word arbitration settles this on the network, before any pipeline starts; it is **off by default** and turned on per device with the *Wake Arbitration* switch (see [configuration](configuration.md#wake-arbitration)).
+
+- **How it settles.** Every device that detects the wake word broadcasts a claim with how loud the word reached it (dB over its own noise floor, measured on the raw microphone channel) and holds for the **window** (100–500 ms, default 400). The loudest claim wins, an exact tie is broken by the lower device id. The winner starts its pipeline; the losers stay quiet — no chime, no listening, as if they had not heard the word. The protocol details are in [wake-word-arbitration.md](wake-word-arbitration.md).
+- **Staying quiet.** A device that stands down because a rival won does not play the wake sound, and if the rival's claim arrives late — after this device had already started its pipeline and played the chime — the run is torn down quietly: the reply is aborted in Home Assistant (`start=False`), playback stops, music is restored and the assistant goes idle **without the pipeline ended sound**, because the winning satellite answers instead. This works in every pipeline (the standard and the wake word verification one), also while the wake sound or the reply of the losing device still plays.
+- **Fail-open.** A claim that never arrives changes nothing: both devices answer, which is the behavior without arbitration. The same applies to a device whose UDP listener failed to open or that has not enough recent audio to measure. A muted device never takes part in a settle: it answers nothing, so it must not win for the others either. A fleet where no device enables the switch behaves exactly as before, and Home Assistant's `duplicate_wake_up_detected` handling stays in place as the backstop for the fail-open cases.
+- **Latency.** The settle adds up to one window (default 400 ms) to the wake handling, about the length of the wake chime that plays before listening anyway; a winner that later stands down to a louder late claim waits one more window.
 
 ---
 

@@ -1266,6 +1266,188 @@ class ButtonLockEntity(ESPHomeEntity):
             yield SwitchStateResponse(key=self.key, state=self._switch_state)
 
 
+class WakeArbitrationSwitchEntity(ESPHomeEntity):
+    def __init__(
+        self,
+        server: APIServer,
+        key: int,
+        name: str,
+        object_id: str,
+        get_enabled: Callable[[], bool],
+        set_enabled: Callable[[bool], None],
+    ) -> None:
+        """
+        The "Wake Arbitration" switch in Home Assistant. When enabled, the satellite settles with other satellites that heard the
+        same wake word over the network which one answers, see wake_arbitration.py.
+        :param get_enabled: Returns whether arbitration is enabled.
+        :param set_enabled: Enables or disables arbitration (starts and stops the arbiter).
+        """
+        ESPHomeEntity.__init__(self, server)
+
+        self.key = key
+        self.name = name
+        self.object_id = object_id
+        self._get_enabled = get_enabled
+        self._set_enabled = set_enabled
+        self._switch_state = self._get_enabled()
+
+    def update_get_enabled(self, get_enabled: Callable[[], bool]) -> None:
+        # Update the callback used to read the enabled state.
+        self._get_enabled = get_enabled
+
+    def update_set_enabled(self, set_enabled: Callable[[bool], None]) -> None:
+        # Update the callback used to enable or disable arbitration.
+        self._set_enabled = set_enabled
+
+    def sync_with_state(self) -> None:
+        # Sync internal switch state with the preference.
+        self._switch_state = self._get_enabled()
+
+    def state_message(self) -> SwitchStateResponse:
+        """The current enabled state, to send to Home Assistant."""
+        return SwitchStateResponse(key=self.key, state=self._switch_state)
+
+    def handle_message(self, msg: message.Message) -> Iterable[message.Message]:
+        if isinstance(msg, SwitchCommandRequest) and (msg.key == self.key):
+            self._set_enabled(bool(msg.state))
+            # Report what the device does now, not what was asked: arbitration may have failed to start.
+            self.sync_with_state()
+            yield self.state_message()
+        elif isinstance(msg, ListEntitiesRequest):
+            yield ListEntitiesSwitchResponse(
+                object_id=self.object_id,
+                key=self.key,
+                name=self.name,
+                entity_category=EntityCategory.CONFIG,
+                icon="mdi:access-point",
+            )
+        elif isinstance(msg, SubscribeHomeAssistantStatesRequest):
+            self.sync_with_state()
+            yield self.state_message()
+
+
+class WakeArbitrationWindowNumberEntity(ESPHomeEntity):
+    def __init__(
+        self,
+        server: APIServer,
+        key: int,
+        name: str,
+        object_id: str,
+        get_value: Callable[[], float],
+        set_value: Callable[[float], None],
+        initial_value: float = 400.0,
+    ) -> None:
+        """
+        The "Arbitration Window" number in Home Assistant: how long a device waits for rival claims before answering, in
+        milliseconds (the protocol allows 100-500).
+        :param get_value: Returns the configured window in ms.
+        :param set_value: Stores a new window in ms.
+        """
+        ESPHomeEntity.__init__(self, server)
+
+        self.key = key
+        self.name = name
+        self.object_id = object_id
+        self._get_value = get_value
+        self._set_value = set_value
+        self.value = initial_value
+        self._log = logging.getLogger(f"{self.__class__.__name__}[{self.key}]")
+
+    def update_get_value(self, get_value: Callable[[], float]) -> None:
+        self._get_value = get_value
+
+    def update_set_value(self, set_value: Callable[[float], None]) -> None:
+        self._set_value = set_value
+
+    def sync_with_state(self) -> None:
+        old_value = self.value
+        self.value = self._get_value()
+        self._log.debug("Entity synchronized: old=%.3f new=%.3f", old_value, self.value)
+
+    def handle_message(self, msg: message.Message) -> Iterable[message.Message]:
+        if isinstance(msg, NumberCommandRequest) and (msg.key == self.key):
+            new_value = float(msg.state)
+            self._log.debug("Arbitration window changed: %s => %s", self.value, new_value)
+            self.value = new_value
+            self._set_value(new_value)
+            yield NumberStateResponse(key=self.key, state=self.value)
+        elif isinstance(msg, ListEntitiesRequest):
+            yield ListEntitiesNumberResponse(
+                object_id=self.object_id,
+                key=self.key,
+                name=self.name,
+                entity_category=EntityCategory.CONFIG,
+                min_value=100.0,
+                max_value=500.0,
+                step=50.0,
+                mode=NumberMode.BOX,
+            )
+        elif isinstance(msg, SubscribeHomeAssistantStatesRequest):
+            self.sync_with_state()
+            yield NumberStateResponse(key=self.key, state=self.value)
+
+
+class WakeArbitrationOffsetNumberEntity(ESPHomeEntity):
+    def __init__(
+        self,
+        server: APIServer,
+        key: int,
+        name: str,
+        object_id: str,
+        get_value: Callable[[], float],
+        set_value: Callable[[float], None],
+        initial_value: float = 0.0,
+    ) -> None:
+        """
+        The "Arbitration Offset" number in Home Assistant: a per-device trim in dB added to the own wake word level before claims
+        are compared, so a microphone that hears the room differently (-30..+30) still competes fairly.
+        :param get_value: Returns the configured offset in dB.
+        :param set_value: Stores a new offset in dB.
+        """
+        ESPHomeEntity.__init__(self, server)
+
+        self.key = key
+        self.name = name
+        self.object_id = object_id
+        self._get_value = get_value
+        self._set_value = set_value
+        self.value = initial_value
+        self._log = logging.getLogger(f"{self.__class__.__name__}[{self.key}]")
+
+    def update_get_value(self, get_value: Callable[[], float]) -> None:
+        self._get_value = get_value
+
+    def update_set_value(self, set_value: Callable[[float], None]) -> None:
+        self._set_value = set_value
+
+    def sync_with_state(self) -> None:
+        old_value = self.value
+        self.value = self._get_value()
+        self._log.debug("Entity synchronized: old=%.3f new=%.3f", old_value, self.value)
+
+    def handle_message(self, msg: message.Message) -> Iterable[message.Message]:
+        if isinstance(msg, NumberCommandRequest) and (msg.key == self.key):
+            new_value = float(msg.state)
+            self._log.debug("Arbitration offset changed: %s => %s", self.value, new_value)
+            self.value = new_value
+            self._set_value(new_value)
+            yield NumberStateResponse(key=self.key, state=self.value)
+        elif isinstance(msg, ListEntitiesRequest):
+            yield ListEntitiesNumberResponse(
+                object_id=self.object_id,
+                key=self.key,
+                name=self.name,
+                entity_category=EntityCategory.CONFIG,
+                min_value=-30.0,
+                max_value=30.0,
+                step=0.5,
+                mode=NumberMode.BOX,
+            )
+        elif isinstance(msg, SubscribeHomeAssistantStatesRequest):
+            self.sync_with_state()
+            yield NumberStateResponse(key=self.key, state=self.value)
+
+
 # Backward compatibility export aliases
 __all__ = [
     "ESPHomeEntity",
@@ -1281,6 +1463,9 @@ __all__ = [
     "WakeWord1SensitivityNumberEntity",
     "WakeWord2SensitivityNumberEntity",
     "StopWordSensitivityNumberEntity",
+    "WakeArbitrationSwitchEntity",
+    "WakeArbitrationWindowNumberEntity",
+    "WakeArbitrationOffsetNumberEntity",
     # Old class names for backward compatibility
     "WakeWordSensitivityNumberEntity",
     "SecondWakeWordSensitivityNumberEntity",
