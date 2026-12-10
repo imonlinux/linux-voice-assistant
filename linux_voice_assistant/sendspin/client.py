@@ -33,7 +33,8 @@ from aiosendspin.models.player import ClientHelloPlayerSupport, SupportedAudioFo
 from aiosendspin.models.types import AudioCodec, PlayerCommand, Roles
 from aiosendspin.noise.trust_store import FileClientPairingStore
 
-from ..config import SendspinConfig
+from ..audio_volume import set_output_volume
+from ..config import SENDSPIN_VOLUME_CONTROL_SOFTWARE, SENDSPIN_VOLUME_CONTROL_SYSTEM, SENDSPIN_VOLUME_CONTROLS, SendspinConfig
 from ..event_bus import EventBus
 from ..util import format_mac
 from .audio_devices import AudioDevice, query_devices
@@ -124,6 +125,10 @@ class LVASendspinClient:
         self._channels = int(_cfg_get(player_cfg, "channels", 2))
         self._bit_depth = int(_cfg_get(player_cfg, "bit_depth", 16))
         self._output_device_name = _cfg_get(player_cfg, "output_device", None)
+        volume_control = str(_cfg_get(player_cfg, "volume_control", SENDSPIN_VOLUME_CONTROL_SOFTWARE)).lower().strip()
+        self._volume_control = volume_control if volume_control in SENDSPIN_VOLUME_CONTROLS else SENDSPIN_VOLUME_CONTROL_SOFTWARE
+        self._system_volume_pending: Optional[int] = None
+        self._system_volume_task: Optional[asyncio.Task] = None
 
         self._duck_during_voice = bool(_cfg_get(coord_cfg, "duck_during_voice", True))
         self._duck_gain = float(_cfg_get(coord_cfg, "duck_gain", 0.3))
@@ -301,6 +306,7 @@ class LVASendspinClient:
         self._connected = True
         self._publish_connection_state(True)
         _LOGGER.info("Sendspin: connected (client_id=%s…)", identity.peer_id[:12])
+        self._schedule_system_volume()
 
         # Headless pairing UX: while unpaired, keep a pairing window open so
         # the operator can pair from MA without shell access.
@@ -380,8 +386,31 @@ class LVASendspinClient:
     def _apply_output_volume(self) -> None:
         if self._output is None:
             return
-        self._output.set_volume(self._user_volume, muted=self._muted)
+        # With volume_control "system" the volume lives on the OS output, so the
+        # stream itself stays at full scale; mute and ducking stay in software.
+        software_volume = 100 if self._volume_control == SENDSPIN_VOLUME_CONTROL_SYSTEM else self._user_volume
+        self._output.set_volume(software_volume, muted=self._muted)
         self._output.set_duck_gain(self._duck_gain if self._ducked else 1.0)
+
+    def _schedule_system_volume(self) -> None:
+        """Queue the current volume for the OS output when ``volume_control`` is "system"."""
+        if self._volume_control != SENDSPIN_VOLUME_CONTROL_SYSTEM:
+            return
+        self._system_volume_pending = self._user_volume
+        task = self._system_volume_task
+        if task is not None and not task.done():
+            return
+        if not self.loop.is_running():
+            return
+        self._system_volume_task = self.loop.create_task(self._system_volume_worker())
+
+    async def _system_volume_worker(self) -> None:
+        """Apply queued volumes to the OS output; a slider drag sends bursts, the newest value wins."""
+        while self._system_volume_pending is not None:
+            volume = self._system_volume_pending
+            self._system_volume_pending = None
+            if not await asyncio.to_thread(set_output_volume, volume / 100.0):
+                _LOGGER.warning("Sendspin: could not set the system output volume to %d%% (no wpctl/pactl/amixer backend succeeded)", volume)
 
     def _report_state(self) -> None:
         """Report player volume/mute back to the server (client/state).
@@ -483,6 +512,7 @@ class LVASendspinClient:
             return
         self._apply_output_volume()
         if command == PlayerCommand.VOLUME:
+            self._schedule_system_volume()
             self.event_bus.publish("sendspin_volume_changed", {"volume": self._user_volume})
         # Echo the applied state back: MA's UI displays the volume/mute last
         # reported via client/state, not what it commanded. Without this the
